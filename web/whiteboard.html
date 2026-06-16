@@ -326,6 +326,7 @@
     /* z-index 6: frame(5) 위 · node(10) 아래. frame 안쪽을 지나는 엣지도 선택 가능 (bug 7).
        svg 자체는 pointer-events:none 이라 빈 영역은 frame/캔버스로 통과하고, 선(stroke)만 클릭을 받는다. */
     position: absolute; inset: 0; width: 100%; height: 100%; z-index: 6;
+    overflow: visible; /* 무한 캔버스 — 음수/경계 밖 좌표의 엣지도 잘리지 않게 */
     pointer-events: none; /* 컨테이너는 패스 통과 */
   }
   svg#edges line, svg#edges path { pointer-events: stroke; cursor: pointer; }
@@ -1290,7 +1291,8 @@
   }
   .frame:hover { border-color: color-mix(in srgb, var(--frame-color, var(--panel-border)) 75%, transparent); }
   /* 선택된 frame — accent 색만 강조, 윤곽 스타일은 사용자 설정 따름 */
-  .frame.sel { border-style: var(--frame-border-style, dashed); border-color: var(--accent); background: var(--accent-glow); }
+  /* 선택한 그룹은 겹친 다른 그룹 위로 올라오게 (z 5 → 7: 다른 frame·edge 위, node(10) 아래) — 제목/핸들 잡기 가능 */
+  .frame.sel { border-style: var(--frame-border-style, dashed); border-color: var(--accent); background: var(--accent-glow); z-index: 7; }
   /* drop 후보 frame — warn 톤 dashed outline + 점멸 */
   .frame.hover-target {
     border-style: dashed !important;
@@ -4118,6 +4120,12 @@ const canvasContainer = document.getElementById("canvas-container");
 const canvasEl = document.getElementById("canvas");
 function updateTransform() {
   canvasEl.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+  // 무한 캔버스 — 그리드를 pan/zoom 에 맞춰 흐르게 해 고정 사각형 경계 느낌 제거
+  if (canvasContainer) {
+    const g = (UI && UI.gridBgSize ? UI.gridBgSize : 24) * zoom;
+    canvasContainer.style.backgroundSize = `${g}px ${g}px`;
+    canvasContainer.style.backgroundPosition = `${panX}px ${panY}px`;
+  }
   document.getElementById("zoom-level").textContent = `${Math.round(zoom * 100)}%`;
   updateMinimap();
 }
@@ -4195,10 +4203,8 @@ function onGlobalPointerMove(e) {
     const S = getSnap();
     const snap = (v) => S > 0 ? Math.round(v / S) * S : v;
     nx = snap(nx); ny = snap(ny);
-    // 좌/상 클램프 — 음수 좌표 방지 (캔버스 영역 밖으로 빠져 SVG/미니맵 잘림 버그 차단).
-    // 우/하 는 ensureCanvasFits 가 자동 확장 → 클램프 불필요.
-    if (nx < 20) nx = 20;
-    if (ny < 20) ny = 20;
+    // 무한 캔버스: 좌/상 클램프 제거 — 카드를 사방(음수 좌표 포함) 어디로든 이동 가능.
+    // 엣지 SVG overflow:visible + 미니맵 동적 바운딩박스로 음수 영역도 정상 처리.
     pos[dragNodeId] = { x: nx, y: ny };
     // 다중선택 시 함께 이동
     if (_multiSel.has(dragNodeId) && _multiSel.size > 1) {
@@ -4639,24 +4645,20 @@ function autoLayout(animate, mode) {
   // 그룹 전체가 한 덩어리로 이동한다. (그룹이 없으면 excluded 가 비어 기존 동작과 동일)
   const frameNodes = BP.nodes.filter(n => n.role === "section" && pos[n.id]);
   const frameArea = f => (f.attrs?.frame?.width || 520) * (f.attrs?.frame?.height || 360);
-  const innermostFrameOf = new Map(); // memberId -> frameId (가장 작은=안쪽 프레임)
-  for (const f of frameNodes) {
-    for (const mid of nodesInsideFrame(f.id)) {
-      const prev = innermostFrameOf.get(mid);
-      if (!prev) innermostFrameOf.set(mid, f.id);
-      else {
-        const pf = BP.nodes.find(x => x.id === prev);
-        if (pf && frameArea(f) < frameArea(pf)) innermostFrameOf.set(mid, f.id);
-      }
-    }
-  }
+  // 소속은 frameOwnerOf 로 통일 — 겹치기만 한 프레임은 서로 멤버가 아니므로 독립 배치된다.
   const memberOffset = new Map(); // memberId -> {fid, dx, dy}
-  for (const [mid, fid] of innermostFrameOf) {
-    const mp = pos[mid], fp = pos[fid];
-    if (mp && fp) memberOffset.set(mid, { fid, dx: mp.x - fp.x, dy: mp.y - fp.y });
+  for (const n of BP.nodes) {
+    if (n.id === "n_root") continue;
+    const owner = frameOwnerOf(n.id);
+    if (!owner) continue;
+    const mp = pos[n.id], fp = pos[owner];
+    if (mp && fp) memberOffset.set(n.id, { fid: owner, dx: mp.x - fp.x, dy: mp.y - fp.y });
   }
   const excluded = new Set(memberOffset.keys());
-  const layoutNodes = BP.nodes.filter(n => !excluded.has(n.id)); // 멤버 제외한 배치 대상
+  // 프레임(그룹 박스)은 일반 격자 배치에서 제외하고 본문 아래에 따로 쌓는다 — 프레임끼리 겹쳐
+  // 멤버가 다른 박스로 섞여 '탈출'처럼 보이던 문제 해결. (멤버는 frame 상대 위치로 함께 이동)
+  const topFrames   = BP.nodes.filter(n => !excluded.has(n.id) && n.role === "section");
+  const layoutNodes = BP.nodes.filter(n => !excluded.has(n.id) && n.role !== "section"); // 일반 배치 대상
 
   // BFS by parent edges from root → layers (공통)
   const parentOf = new Map();
@@ -4742,7 +4744,7 @@ function autoLayout(animate, mode) {
     const placed = new Set();
     let nextY = MARGIN;
     function walk(id, depth) {
-      if (placed.has(id) || excluded.has(id)) return; // 그룹 멤버는 뒤에서 프레임 기준 복원
+      if (placed.has(id) || excluded.has(id) || nodeById(id)?.role === "section") return; // 멤버·프레임은 뒤에서 따로 배치
       placed.add(id);
       pos[id] = { x: MARGIN + depth * colW, y: nextY };
       nextY += rowH;
@@ -4752,6 +4754,17 @@ function autoLayout(animate, mode) {
     walk("n_root", 0);
     // 고아 노드
     for (const n of layoutNodes) if (!placed.has(n.id)) walk(n.id, 0);
+  }
+
+  // === 프레임(그룹 박스) 배치: 일반 노드 아래에 세로로 쌓아 서로·본문과 겹치지 않게 (탈출·헤드겹침 방지) ===
+  if (topFrames.length) {
+    let maxY = MARGIN;
+    for (const n of layoutNodes) { const p = pos[n.id]; if (p) maxY = Math.max(maxY, p.y + rowH); }
+    let fy = maxY + 56; // 본문과 간격
+    for (const f of topFrames.slice().sort((a, b) => frameArea(b) - frameArea(a))) {
+      pos[f.id] = { x: MARGIN, y: fy };
+      fy += (f.attrs?.frame?.height || 360) + 56; // 프레임 높이 + 간격만큼 내려 다음 프레임 — 겹침 없음
+    }
   }
 
   // === 그룹 복원: 프레임을 바깥→안 순서로 처리해 멤버를 프레임 기준 상대 위치로 복원 (bug 18) ===
@@ -4884,8 +4897,11 @@ function render() {
   [...canvasEl.querySelectorAll(".frame")].forEach(el => el.remove());
 
   // ============ Frames (section role) ============
-  for (const n of BP.nodes) {
-    if (n.role !== "section") continue;
+  // 큰 프레임을 먼저(=DOM 뒤로 가 아래) 그려 작은 프레임이 위에 오게 → 겹친 곳에서 작은 그룹 선택 가능.
+  const _framesByArea = BP.nodes.filter(n => n.role === "section").sort((a, b) =>
+    ((b.attrs?.frame?.width || 520) * (b.attrs?.frame?.height || 360)) -
+    ((a.attrs?.frame?.width || 520) * (a.attrs?.frame?.height || 360)));
+  for (const n of _framesByArea) {
     const p = pos[n.id] || { x: 100, y: 100 };
     const w = (n.attrs && n.attrs.frame && n.attrs.frame.width) || 520;
     const h = (n.attrs && n.attrs.frame && n.attrs.frame.height) || 360;
@@ -5091,19 +5107,11 @@ function drawEdges() {
   svg.innerHTML = defs + BP.edges.map((e, ei) => {
     const ca = centers[e.from], cb = centers[e.to];
     if (!ca || !cb) return "";
-    // frame 중첩은 시각적 포함으로 이미 표현 — 자식 중심이 frame 안에 있으면 parent 엣지 렌더 생략
-    // (베지어 전환으로 frame 밖으로 부풀어 보이던 회귀 수정. 카드가 밖으로 나가면 다시 그려짐)
+    // 그룹(프레임=section)은 '별도의 분류 레이어'다 → 프레임에 닿는 계층(parent)선은 그리지 않는다.
+    // 프레임은 시각적 박스 + [그룹] 섹션으로 표현되고, 카드↔카드 연결선(부모·의존 등)은 그대로 보존된다.
     if (e.type === "parent") {
-      const toN = nodeById(e.to);
-      if (toN && toN.role === "section") {
-        // 드래그 중인 카드는 containment 가 드롭 시점에 재평가됨 — 그 사이 엣지를
-        // 그렸다 지우면 번쩍임만 남으므로 드래그 동안은 무조건 생략 (hover-target 이 행선지 표시)
-        const draggingFrom = dragNodeId && (e.from === dragNodeId || (_multiSel.size > 1 && _multiSel.has(e.from)));
-        if (draggingFrom) return "";
-        const fp = pos[e.to];
-        const fw = toN.attrs?.frame?.width || 520, fh = toN.attrs?.frame?.height || 360;
-        if (fp && ca.x >= fp.x && ca.x <= fp.x + fw && ca.y >= fp.y && ca.y <= fp.y + fh) return "";
-      }
+      const fromN = nodeById(e.from), toN = nodeById(e.to);
+      if ((fromN && fromN.role === "section") || (toN && toN.role === "section")) return "";
     }
     const a = anchorOf(e.from, cb);
     const b = anchorOf(e.to, ca);
@@ -5142,42 +5150,60 @@ function updateMissingBadge() {
 }
 
 // =================== MINIMAP ===================
+// 무한 캔버스 — 미니맵 좌표공간은 고정 4000×3000 대신 '모든 노드 바운딩박스 + 현재 뷰포트'(음수 포함).
+function minimapBox() {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const n of BP.nodes) {
+    const p = pos[n.id]; if (!p) continue;
+    const isFrame = n.role === "section";
+    const w = isFrame ? (n.attrs?.frame?.width || 520) : 224;
+    const h = isFrame ? (n.attrs?.frame?.height || 360) : 88;
+    minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x + w); maxY = Math.max(maxY, p.y + h);
+  }
+  const vw = canvasContainer.clientWidth / zoom, vh = canvasContainer.clientHeight / zoom;
+  const vx = -panX / zoom, vy = -panY / zoom;
+  if (!isFinite(minX)) { minX = vx; minY = vy; maxX = vx + vw; maxY = vy + vh; }
+  // 현재 뷰포트도 포함 — viewport 사각형이 항상 미니맵 안에 보이도록
+  minX = Math.min(minX, vx); minY = Math.min(minY, vy);
+  maxX = Math.max(maxX, vx + vw); maxY = Math.max(maxY, vy + vh);
+  const pad = 160;
+  return { x: minX - pad, y: minY - pad, w: (maxX - minX) + pad * 2, h: (maxY - minY) + pad * 2 };
+}
+
 function onMinimapClick(e) {
   const mm = document.getElementById("minimap").getBoundingClientRect();
-  const CW = canvasW, CH = canvasH;
-  // 클릭 위치를 캔버스 좌표로 환산해 그 지점을 viewport 중앙에 위치하도록 pan 조정
-  const fx = (e.clientX - mm.left) / mm.width;
-  const fy = (e.clientY - mm.top) / mm.height;
-  const cx = fx * CW;
-  const cy = fy * CH;
-  const w = canvasContainer.clientWidth;
-  const h = canvasContainer.clientHeight;
-  panX = w / 2 - cx * zoom;
-  panY = h / 2 - cy * zoom;
+  const b = minimapBox();
+  const cx = b.x + ((e.clientX - mm.left) / mm.width) * b.w;
+  const cy = b.y + ((e.clientY - mm.top) / mm.height) * b.h;
+  panX = canvasContainer.clientWidth / 2 - cx * zoom;
+  panY = canvasContainer.clientHeight / 2 - cy * zoom;
   updateTransform();
 }
 
 function updateMinimap() {
   const svg = document.getElementById("mini-svg");
   if (!svg) return;
-  const CW = canvasW, CH = canvasH;
-  svg.setAttribute("viewBox", `0 0 ${CW} ${CH}`);
+  const b = minimapBox();
+  svg.setAttribute("viewBox", `${b.x} ${b.y} ${b.w} ${b.h}`);
+  svg.setAttribute("preserveAspectRatio", "none");
   svg.innerHTML = BP.nodes.map(n => {
     const p = pos[n.id] || { x: 0, y: 0 };
+    if (n.role === "section") {
+      const w = n.attrs?.frame?.width || 520, h = n.attrs?.frame?.height || 360;
+      return `<rect x="${p.x}" y="${p.y}" width="${w}" height="${h}" rx="14" fill="none" stroke="var(--accent)" stroke-width="6" opacity="0.5"/>`;
+    }
     return `<rect x="${p.x}" y="${p.y}" width="224" height="80" rx="14" fill="var(--color-${n.role})" opacity="0.6"/>`;
   }).join("");
   // viewport rect
   const vp = document.getElementById("minimap-viewport");
   const mm = document.getElementById("minimap").getBoundingClientRect();
-  const scale = mm.width / CW;
-  const w = (canvasContainer.clientWidth / zoom) * scale;
-  const h = (canvasContainer.clientHeight / zoom) * scale;
-  const vx = (-panX / zoom) * scale;
-  const vy = (-panY / zoom) * scale;
-  vp.style.left = `${Math.max(0, vx)}px`;
-  vp.style.top = `${Math.max(0, vy)}px`;
-  vp.style.width = `${Math.min(mm.width, w)}px`;
-  vp.style.height = `${Math.min(mm.height, h)}px`;
+  const sx = mm.width / b.w, sy = mm.height / b.h;
+  const vx = -panX / zoom, vy = -panY / zoom;
+  vp.style.left = `${(vx - b.x) * sx}px`;
+  vp.style.top = `${(vy - b.y) * sy}px`;
+  vp.style.width = `${(canvasContainer.clientWidth / zoom) * sx}px`;
+  vp.style.height = `${(canvasContainer.clientHeight / zoom) * sy}px`;
 }
 
 // =================== INSPECTOR ===================
@@ -5358,7 +5384,12 @@ function renderRelations() {
   const parents  = indexed.filter(({ e }) => e.from === selId && e.type === "parent");
   const children = indexed.filter(({ e }) => e.to === selId && e.type === "parent");
   const deps     = indexed.filter(({ e }) => e.type !== "parent" && (e.from === selId || e.to === selId));
-  document.getElementById("rel-parents").innerHTML  = sec(parents,  "없음");
+  // 소속 그룹(다중) — 카드가 겹친 여러 그룹에 동시 소속(교집합)이면 모두 표시
+  const groupIds = framesContaining(selId);
+  const groupLine = groupIds.length
+    ? `<div style="margin-bottom:6px;color:var(--accent);font-size:11.5px;">▣ 소속 그룹: ${groupIds.map(linkOf).join(", ")}</div>`
+    : "";
+  document.getElementById("rel-parents").innerHTML  = groupLine + sec(parents,  "없음");
   document.getElementById("rel-children").innerHTML = sec(children, "없음");
   document.getElementById("rel-deps").innerHTML     = sec(deps, "없음 — 엣지 만들기: 노드 가장자리 점을 다른 노드로 드래그");
   const affected = getBlastRadius(selId);
@@ -5538,7 +5569,7 @@ function duplicateMultiSelected() {
   const srcSet = new Set(_multiSel);
   for (const id of [..._multiSel]) {
     const n = BP.nodes.find(x => x.id === id);
-    if (n && n.role === "section") for (const d of nodesInsideFrame(id)) srcSet.add(d);
+    if (n && n.role === "section") for (const d of cardsInFrame(id)) srcSet.add(d);
   }
   const sources = [...srcSet];
   for (const oldId of sources) {
@@ -6683,16 +6714,37 @@ function startOutlineEdit(e, nodeId, field) {
 
 function renderOutlineTree() {
   const out = [];
+  // #22: 아웃라인이 그룹(프레임)·연결선도 드러내도록 부가 정보 계산 (트리 구조·핸들러는 그대로).
+  // 그룹 멤버십은 기하학적(nodesInsideFrame) — 컨테인먼트를 parent 엣지로 묶지 않기 때문.
+  const titleOf = id => BP.nodes.find(n => n.id === id)?.title || id;
+  // 다중 소속(교집합) — 카드는 자신을 포함하는 '모든' 그룹에 표기. 공유 카드는 여러 그룹에 중복 등장(=교집합).
+  const groupsOfCard = new Map();   // nodeId -> [frameNode]
+  const membersByFrame = new Map(); // frameId -> [memberId]
+  for (const n of BP.nodes) {
+    const fs = framesContaining(n.id);
+    if (!fs.length) continue;
+    groupsOfCard.set(n.id, fs.map(id => nodeById(id)));
+    for (const fid of fs) {
+      if (!membersByFrame.has(fid)) membersByFrame.set(fid, []);
+      membersByFrame.get(fid).push(n.id);
+    }
+  }
+  const containedCount = new Map();
+  for (const [fid, arr] of membersByFrame) containedCount.set(fid, arr.length);
   function walk(parentId, depth) {
     for (const child of childrenOf(parentId)) {
       const missing = missingOf(child);
+      // 그룹 배지 — 프레임이면 포함 수, 프레임 안 카드면 소속 프레임명
+      let groupBadge = "";
+      if (child.role === "section") groupBadge = `<span class="ol-group" style="color:var(--accent);font-size:10.5px;margin-left:6px;">▣ ${containedCount.get(child.id) || 0}개 포함</span>`;
+      else if (groupsOfCard.has(child.id)) groupBadge = groupsOfCard.get(child.id).map(g => `<span class="ol-group" style="color:var(--muted);font-size:10.5px;margin-left:6px;">▣ ${esc(g.title || "그룹")}</span>`).join("");
       out.push(`
         <div class="outline-tree-row ${selId === child.id ? "sel" : ""}" style="padding-left:${depth * 24}px;--role-color:var(--color-${child.role});"
              onclick="if(!event.target.isContentEditable && !event.target.closest('.actions')){selectNode('${child.id}');toggleOutline();centerOnNode('${child.id}')}">
           <span style="color:var(--muted);">${"  ".repeat(depth)}├─</span>
           <span class="role">${esc(child.role)}</span>
           <span class="title" ondblclick="startOutlineEdit(event, '${child.id}', 'title')" title="더블클릭으로 편집">${esc(child.title || "(제목 없음)")}</span>
-          <span class="meta">${child.priority || ""} · ${child.status || ""}${missing.length ? ` ⚠${missing.length}` : ""}</span>
+          <span class="meta">${child.priority || ""} · ${child.status || ""}${missing.length ? ` ⚠${missing.length}` : ""}</span>${groupBadge}
           <span class="actions">
             <button onclick="event.stopPropagation();outlineAddChild('${child.id}')" title="자식 노드 추가">+</button>
             <button onclick="event.stopPropagation();outlineEditBody('${child.id}')" title="본문 편집">¶</button>
@@ -6700,10 +6752,47 @@ function renderOutlineTree() {
           </span>
         </div>
       `);
+      // 연결선(비-parent 엣지) 요약 — 추가 서브라인 (트리 행 자체는 변형 없음)
+      const conns = BP.edges.filter(e => e.type !== "parent" && (e.from === child.id || e.to === child.id));
+      if (conns.length) {
+        const items = conns.map(e => {
+          const outgoing = e.from === child.id;
+          const other = outgoing ? e.to : e.from;
+          return `<span style="white-space:nowrap;">${outgoing ? "→" : "←"} <span style="color:var(--accent)">${esc(e.type)}</span>${e.label ? ` (${esc(e.label)})` : ""}: ${esc(titleOf(other))}</span>`;
+        }).join(`<span style="color:var(--panel-border)"> · </span>`);
+        out.push(`<div class="outline-conn-row" style="padding-left:${depth * 24 + 30}px;font-size:11px;color:var(--muted);margin:-2px 0 4px;line-height:1.5;display:flex;flex-wrap:wrap;gap:0 2px;">${items}</div>`);
+      }
       walk(child.id, depth + 1);
     }
   }
   out.push(`<div style="font-size:14px;font-weight:700;margin-bottom:8px;">● ${esc(BP.meta.title)} <span style="color:var(--muted);font-size:11px">rev ${BP.meta.rev}</span></div>`);
+  // [그룹] 섹션 — 부모 트리와 별개로 프레임 + 포함 카드를 나열 (#22, 구조 비파괴 additive)
+  const frameList = BP.nodes.filter(n => n.role === "section");
+  if (frameList.length) {
+    out.push(`<div style="font-size:11px;font-weight:700;color:var(--muted);margin:10px 0 4px;letter-spacing:.04em;">[ 그룹 ]</div>`);
+    for (const f of frameList) {
+      const members = membersByFrame.get(f.id) || [];
+      out.push(`
+        <div class="outline-tree-row ${selId === f.id ? "sel" : ""}" style="--role-color:var(--color-section);"
+             onclick="if(!event.target.closest('.ol-member')){selectNode('${f.id}');toggleOutline();centerOnNode('${f.id}')}">
+          <span style="color:var(--accent);">▣</span>
+          <span class="title" ondblclick="startOutlineEdit(event, '${f.id}', 'title')" title="더블클릭으로 편집">${esc(f.title || "그룹")}</span>
+          <span class="meta">${members.length}개 포함</span>
+        </div>`);
+      if (members.length) {
+        const chips = members.map(mid => {
+          const role = BP.nodes.find(n => n.id === mid)?.role || "";
+          return `<span class="ol-member" onclick="event.stopPropagation();selectNode('${mid}');toggleOutline();centerOnNode('${mid}')"
+            title="${esc(role)}" style="cursor:pointer;display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border:1px solid var(--panel-border);border-radius:10px;font-size:11px;white-space:nowrap;">
+            <span style="width:6px;height:6px;border-radius:50%;background:var(--color-${role});flex:none;"></span>${esc(titleOf(mid))}</span>`;
+        }).join(" ");
+        out.push(`<div style="padding-left:30px;margin:2px 0 6px;display:flex;flex-wrap:wrap;gap:4px;">${chips}</div>`);
+      } else {
+        out.push(`<div style="padding-left:30px;margin:2px 0 6px;font-size:11px;color:var(--muted);">(빈 그룹 — 카드를 프레임 안으로 옮기세요)</div>`);
+      }
+    }
+    out.push(`<div style="font-size:11px;font-weight:700;color:var(--muted);margin:14px 0 4px;letter-spacing:.04em;">[ 트리 ]</div>`);
+  }
   walk("n_root", 0);
   return out.join("");
 }
@@ -8113,7 +8202,7 @@ function startFrameDrag(e, id) {
   // T-T: frame 이동 시 그룹 이동을 위해 자식들의 시작 위치 캐시.
   // bug 10: '프레임 박스 안에 실제로 들어있는' 노드만 함께 이동(parent 엣지와 무관, 순수 기하).
   // 프레임 밖에 떨어진 노드는 끌려오지 않고 엣지가 늘어난다.
-  const childIds = nodesInsideFrame(id);
+  const childIds = exclusiveMembersOfFrame(id); // 이 그룹에만 속한 카드만 함께 이동 — 교집합(공유) 카드는 제자리
   const childBase = {};
   for (const cid of childIds) if (pos[cid]) childBase[cid] = { x: pos[cid].x, y: pos[cid].y };
   _frameDrag = { id, mode: "move", startX: e.clientX, startY: e.clientY, baseX: p.x, baseY: p.y, childIds, childBase };
@@ -8255,6 +8344,46 @@ function nodesInsideFrame(frameId) {
     if (cx >= x1 && cx <= x2 && cy >= y1 && cy <= y2) out.push(n.id);
   }
   return out;
+}
+
+// 소속 판정 — 한 노드는 '가장 작은(안쪽)' 프레임 하나에만 속한다.
+//  · 카드(비-section): 중심이 프레임 박스 안.
+//  · 프레임(section): 박스가 다른 프레임에 '완전히' 포함될 때만 그 프레임의 멤버.
+//    (단순 겹침은 소속이 아님 → 겹친 두 그룹은 서로 독립이라 끌어서 분리 가능.)
+function _frameBox(id) {
+  const n = nodeById(id), p = pos[id];
+  if (!n || !p) return null;
+  return { x: p.x, y: p.y, w: n.attrs?.frame?.width || 520, h: n.attrs?.frame?.height || 360 };
+}
+// 카드가 속한 '모든' 그룹(프레임) — 중심이 박스 안이면 소속. 카드는 여러 그룹에 동시 소속 가능(교집합).
+// 프레임(section)은 다른 프레임에 소속되지 않는다(항상 독립 — 겹쳐도/안에 있어도 분리·선택·편집 가능).
+function framesContaining(nodeId) {
+  const node = nodeById(nodeId);
+  if (!node || nodeId === "n_root" || node.role === "section") return [];
+  const c = centerOf(nodeId);
+  const out = [];
+  for (const f of BP.nodes) {
+    if (f.role !== "section" || !pos[f.id]) continue;
+    const fb = _frameBox(f.id); if (!fb) continue;
+    if (c.x >= fb.x && c.x <= fb.x + fb.w && c.y >= fb.y && c.y <= fb.y + fb.h) out.push(f.id);
+  }
+  return out;
+}
+// 대표 그룹(가장 작은=안쪽) — 자동정렬 오프셋·대표 표시용
+function frameOwnerOf(nodeId) {
+  const fs = framesContaining(nodeId);
+  if (!fs.length) return null;
+  let best = fs[0], bestA = Infinity;
+  for (const id of fs) { const b = _frameBox(id); const a = b ? b.w * b.h : Infinity; if (a < bestA) { best = id; bestA = a; } }
+  return best;
+}
+// 드래그 시 함께 이동 — 이 프레임에'만' 속한(공유 아님) 카드. 교집합 카드는 제자리에 둬 두 그룹의 겹침(Venn)을 유지.
+function exclusiveMembersOfFrame(frameId) {
+  return BP.nodes.filter(n => { const fs = framesContaining(n.id); return fs.length === 1 && fs[0] === frameId; }).map(n => n.id);
+}
+// 그룹 박스 안의 모든 카드(공유 포함) — 복사·목록 표시용
+function cardsInFrame(frameId) {
+  return BP.nodes.filter(n => framesContaining(n.id).includes(frameId)).map(n => n.id);
 }
 
 function spawnStencilNode(role, label, x, y, hint) {

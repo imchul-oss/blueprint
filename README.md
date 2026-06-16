@@ -12,6 +12,17 @@
 
 ---
 
+## ✨ Highlights · 핵심
+
+- **Infinite canvas, visual semantic graph** — 15 node roles × 7 edge types with optional **direction arrows** (shape & size configurable); pan/zoom freely and move cards in any direction. 무한 캔버스 · 15 역할 × 7 엣지(+방향 화살표).
+- **Groups as sets** — frame any cards into a group; a card can belong to **multiple overlapping groups (intersection)**; dragging a group moves only its own cards while shared cards stay put. 그룹=집합(교집합 소속 지원).
+- **Hallucination control** — required slots · Confirm Gate · snapshots · append-only audit log keep an LLM on a leash. 환각 통제 4축.
+- **MCP-native** — 22 stdio tools serve the skeleton to Claude Desktop/Code & Cursor; every model change passes the Confirm Gate. MCP 22 도구.
+- **Outline view** — fullscreen tree with group sections, per-node connection summaries, and missing-slot flags. 아웃라인(그룹·연결·미완료).
+- **Local-first** — single HTML file, no build; optional FileSystem / Supabase / Postgres / Turso storage + a SaaS REST server. 단일 파일·로컬 우선.
+
+---
+
 > **English first, 한국어 below each section.** Read whichever you prefer — both halves carry the same facts.
 
 ## Table of Contents
