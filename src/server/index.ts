@@ -15,7 +15,7 @@ import { findConflicts, formatConflicts } from "../core/conflict.js";
 import { detectMissing, missingToClarify } from "../core/missing.js";
 import { computeCompliance } from "../core/compliance.js";
 import { orchestrate } from "../core/orchestrator.js";
-import type { BlueprintOp } from "../core/ops.js";
+import { validateOps } from "../core/op-schema.js";
 import type { ActorRole } from "../core/types.js";
 
 /**
@@ -128,11 +128,15 @@ app.post(
   requireMembership(db, "viewer"),
   (req: AuthedRequest, res: Response) => {
     const { ops, intent, baseRev } = req.body ?? {};
-    if (!Array.isArray(ops) || typeof intent !== "string") {
+    if (typeof intent !== "string") {
       return res.status(400).json({ error: "ops_and_intent_required" });
     }
+    const v = validateOps(ops);
+    if (!v.ok) {
+      return res.status(400).json({ error: "invalid_ops", detail: v.message });
+    }
     const role = (req as AuthedRequest & { role: ActorRole }).role;
-    const p = ws(req).propose(ops as BlueprintOp[], intent, {
+    const p = ws(req).propose(v.ops, intent, {
       actor: { id: String(req.user!.id), role },
       baseRev: typeof baseRev === "number" ? baseRev : undefined,
     });

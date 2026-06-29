@@ -132,7 +132,19 @@ export class BlueprintStore {
     }
 
     if (path && existsSync(path)) {
-      this.bp = JSON.parse(readFileSync(path, "utf8")) as Blueprint;
+      try {
+        const raw = readFileSync(path, "utf8");
+        const parsed = JSON.parse(raw) as Blueprint;
+        if (parsed && parsed.nodes && parsed.edges && parsed.meta) {
+          this.bp = parsed;
+        } else {
+          console.error(`[ubp] bp.json 스키마 불량 — 초기 BP 사용. 경로: ${path}`);
+          this.bp = initial;
+        }
+      } catch (e) {
+        console.error(`[ubp] bp.json 파싱 실패 — 초기 BP 사용: ${(e as Error).message}`);
+        this.bp = initial;
+      }
     } else {
       this.bp = initial;
     }
@@ -453,9 +465,11 @@ export class BlueprintStore {
     if (!this.auditPath || !existsSync(this.auditPath)) return [];
     try {
       const lines = readFileSync(this.auditPath, "utf8").trim().split(/\r?\n/).filter(Boolean);
-      return lines
-        .slice(-n)
-        .map((l) => JSON.parse(l) as AuditEntry);
+      const result: AuditEntry[] = [];
+      for (const l of lines.slice(-n)) {
+        try { result.push(JSON.parse(l) as AuditEntry); } catch { /* 손상된 라인 스킵 */ }
+      }
+      return result;
     } catch {
       return [];
     }
@@ -495,9 +509,13 @@ export class BlueprintStore {
     if (!this.snapshotDir) return null;
     const matches = readdirSync(this.snapshotDir).filter((f) => f.includes(sha));
     if (matches.length === 0) return null;
-    const payload = JSON.parse(readFileSync(join(this.snapshotDir, matches[0]), "utf8")) as {
-      bp: Blueprint;
-    };
+    let payload: { bp: Blueprint };
+    try {
+      payload = JSON.parse(readFileSync(join(this.snapshotDir, matches[0]), "utf8")) as { bp: Blueprint };
+    } catch (e) {
+      console.error(`[ubp] 스냅샷 파싱 실패: ${(e as Error).message}`);
+      return null;
+    }
     const newRev = this.rev() + 1;
     this.bp = payload.bp;
     this.bp.meta.rev = newRev;

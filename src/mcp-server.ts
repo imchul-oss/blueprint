@@ -7,6 +7,7 @@ import { createStorage, getActiveBackendId } from "./server/storage/index.js";
 import { serializeForModel } from "./core/serialize.js";
 import { detectMissing, missingToClarify } from "./core/missing.js";
 import type { BlueprintOp } from "./core/ops.js";
+import { parseAndValidateOps } from "./core/op-schema.js";
 import { PolicyWatcher } from "./core/policy-watcher.js";
 import type { ProjectPolicy } from "./core/policy.js";
 import { computeCompliance, formatCompliance } from "./core/compliance.js";
@@ -195,15 +196,9 @@ server.tool(
     baseRev: z.number().optional().describe("propose 기준 rev. 미지정 시 현재 rev 사용."),
   },
   async ({ ops, intent, actor, baseRev }) => {
-    let parsed: BlueprintOp[];
-    try {
-      parsed = JSON.parse(ops);
-    } catch {
-      return text(
-        'ERROR: ops 가 유효한 JSON 배열이 아닙니다.\n' +
-        '예시: [{"op":"add_node","node":{"id":"n_x","role":"feature","title":"...","status":"draft"}},{"op":"add_edge","edge":{"from":"n_x","to":"n_root","type":"parent"}}]',
-      );
-    }
+    const v = parseAndValidateOps(ops);
+    if (!v.ok) return text(`ERROR: ${v.message}`);
+    const parsed = v.ops;
     const p = store.propose(parsed, intent, { actor, baseRev });
     return text(
       `제안 ${p.id} 생성 (자동 반영 안 됨).\n` +
