@@ -92,6 +92,11 @@ export function applyOps(
         applied++;
         break;
       }
+      default: {
+        // LLM 이 잘못된 op 타입을 보낸 경우 — silent drop 대신 rejected 로 표면화
+        rejected.push({ op, reason: `알 수 없는 op 타입: ${(op as { op: string }).op}` });
+        break;
+      }
     }
   }
 
