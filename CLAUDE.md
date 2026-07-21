@@ -24,6 +24,8 @@ Docs in this repo carry **no frontmatter**; their workspace doc-type (canon: `D:
 - `README.md`, `BLUEPRINT.md`, `src/**/README.md`, `docs/decisions/README.md` → **reference**
 - `tasks/todo.md`, `tasks/browser-verify.md` → **state**
 
+**Enforced**: `src/__tests__/doc-convention.test.ts` (in `npm test` / vitest) asserts every tracked `.md` matches one of the patterns above — a new doc matching none fails until it is added here or renamed. Repo-local counterpart to the vault's `vault_lint` doc-type gate.
+
 ## Verification
 
 E2E/smoke scripts at repo root: `smoke.mjs`, `features-e2e.mjs`, `purpose-e2e.mjs`, plus `src/__tests__`. See its `package.json` scripts.
