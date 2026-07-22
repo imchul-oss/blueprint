@@ -16,7 +16,7 @@ This project owns its own internal conventions and docs. Root DOX governs only i
 
 ## Document Type Convention (2026-07-21)
 
-Docs in this repo carry **no frontmatter**; their workspace doc-type (canon: `D:\claude\vault\wiki\schema.md`, 6 types record/policy/state/reference/spec/entity) is assigned **by convention** - project docs governed by this CLAUDE.md, not in the vault/basic-memory graph, so per-file YAML would have no consumer. Pattern → type:
+Docs in this repo carry **no frontmatter**; their workspace doc-type (policy: `D:\claude\vault\wiki\schema.md`, 6 types record/policy/state/reference/spec/entity) is assigned **by convention** - project docs governed by this CLAUDE.md, not in the vault/basic-memory graph, so per-file YAML would have no consumer. Pattern → type:
 
 - `CLAUDE.md` → **policy**
 - `tasks/plan.md` → **spec**
