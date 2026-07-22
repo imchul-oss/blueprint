@@ -16,7 +16,7 @@ This project owns its own internal conventions and docs. Root DOX governs only i
 
 ## Document Type Convention (2026-07-21)
 
-Docs in this repo carry **no frontmatter**; their workspace doc-type (canon: `D:\claude\vault\wiki\schema.md`, 6 types record/policy/state/reference/spec/entity) is assigned **by convention** — project docs governed by this CLAUDE.md, not in the vault/basic-memory graph, so per-file YAML would have no consumer. Pattern → type:
+Docs in this repo carry **no frontmatter**; their workspace doc-type (canon: `D:\claude\vault\wiki\schema.md`, 6 types record/policy/state/reference/spec/entity) is assigned **by convention** - project docs governed by this CLAUDE.md, not in the vault/basic-memory graph, so per-file YAML would have no consumer. Pattern → type:
 
 - `CLAUDE.md` → **policy**
 - `tasks/plan.md` → **spec**
@@ -24,7 +24,7 @@ Docs in this repo carry **no frontmatter**; their workspace doc-type (canon: `D:
 - `README.md`, `BLUEPRINT.md`, `src/**/README.md`, `docs/decisions/README.md` → **reference**
 - `tasks/todo.md`, `tasks/browser-verify.md` → **state**
 
-**Enforced**: `src/__tests__/doc-convention.test.ts` (in `npm test` / vitest) asserts every tracked `.md` matches one of the patterns above — a new doc matching none fails until it is added here or renamed. Repo-local counterpart to the vault's `vault_lint` doc-type gate.
+**Enforced**: `src/__tests__/doc-convention.test.ts` (in `npm test` / vitest) asserts every tracked `.md` matches one of the patterns above - a new doc matching none fails until it is added here or renamed. Repo-local counterpart to the vault's `vault_lint` doc-type gate.
 
 ## Verification
 
